@@ -19,6 +19,7 @@ use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt};
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::reader::Reader;
+use quick_xml::XmlVersion;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::sync::Arc;
@@ -66,20 +67,24 @@ fn read_xml(archive: &mut Archive, name: &str) -> Option<String> {
 use crate::resolve_part_target as resolve_target;
 
 /// Value of a namespaced attribute such as `r:embed` or `r:id`, matched by local name
-fn rel_attr(element: &BytesStart, local: &[u8]) -> Option<String> {
+fn rel_attr(element: &BytesStart, local: &str) -> Option<String> {
     element.attributes().flatten().find_map(|attr| {
         (attr.key.prefix().is_some() && attr.key.local_name().as_ref() == local)
-            .then(|| String::from_utf8_lossy(&attr.value).into_owned())
+            .then(|| attr.value.to_string())
     })
 }
 
 /// Alt text of a shape (`descr` on `p:cNvPr`), if set
 fn alt_text(element: &BytesStart) -> Option<String> {
     element.attributes().flatten().find_map(|attr| {
-        if attr.key.as_ref() != b"descr" {
+        if attr.key.as_ref() != "descr" {
             return None;
         }
-        let text = attr.unescape_value().ok()?.trim().to_string();
+        let text = attr
+            .normalized_value(XmlVersion::Implicit1_0)
+            .ok()?
+            .trim()
+            .to_string();
         (!text.is_empty()).then_some(text)
     })
 }
@@ -87,7 +92,7 @@ fn alt_text(element: &BytesStart) -> Option<String> {
 /// Placeholder for the footer, date or slide number (`<p:ph type="ftr"/>` …)
 fn is_furniture(element: &BytesStart) -> bool {
     element.attributes().flatten().any(|attr| {
-        attr.key.as_ref() == b"type" && matches!(attr.value.as_ref(), b"ftr" | b"dt" | b"sldNum")
+        attr.key.as_ref() == "type" && matches!(attr.value.as_ref(), "ftr" | "dt" | "sldNum")
     })
 }
 
@@ -97,12 +102,12 @@ fn push_entity(out: &mut String, reference: &BytesRef) {
         out.push(ch);
         return;
     }
-    match reference.decode().as_deref() {
-        Ok("amp") => out.push('&'),
-        Ok("lt") => out.push('<'),
-        Ok("gt") => out.push('>'),
-        Ok("quot") => out.push('"'),
-        Ok("apos") => out.push('\''),
+    match &**reference {
+        "amp" => out.push('&'),
+        "lt" => out.push('<'),
+        "gt" => out.push('>'),
+        "quot" => out.push('"'),
+        "apos" => out.push('\''),
         _ => {}
     }
 }
@@ -157,17 +162,17 @@ impl PptxConverter {
         loop {
             match reader.read_event() {
                 Ok(Event::Start(element)) | Ok(Event::Empty(element))
-                    if element.local_name().as_ref() == b"Relationship" =>
+                    if element.local_name().as_ref() == "Relationship" =>
                 {
                     let mut id = None;
                     let mut target = None;
                     let mut external = false;
                     for attr in element.attributes().flatten() {
-                        let value = String::from_utf8_lossy(&attr.value).into_owned();
+                        let value = attr.value.to_string();
                         match attr.key.as_ref() {
-                            b"Id" => id = Some(value),
-                            b"Target" => target = Some(value),
-                            b"TargetMode" => external = value.eq_ignore_ascii_case("External"),
+                            "Id" => id = Some(value),
+                            "Target" => target = Some(value),
+                            "TargetMode" => external = value.eq_ignore_ascii_case("External"),
                             _ => {}
                         }
                     }
@@ -192,9 +197,9 @@ impl PptxConverter {
             loop {
                 match reader.read_event() {
                     Ok(Event::Start(element)) | Ok(Event::Empty(element))
-                        if element.local_name().as_ref() == b"sldId" =>
+                        if element.local_name().as_ref() == "sldId" =>
                     {
-                        if let Some(path) = rel_attr(&element, b"id").and_then(|id| rels.get(&id)) {
+                        if let Some(path) = rel_attr(&element, "id").and_then(|id| rels.get(&id)) {
                             if !ordered.contains(path) {
                                 ordered.push(path.clone());
                             }
@@ -239,56 +244,56 @@ impl PptxConverter {
             match reader.read_event().map_err(xml_error)? {
                 Event::Start(element) => match element.local_name().as_ref() {
                     // Background and fallback copies: skip with everything inside
-                    b"bg" | b"Fallback" => {
+                    "bg" | "Fallback" => {
                         reader.read_to_end(element.name()).map_err(xml_error)?;
                     }
-                    b"sp" | b"pic" | b"graphicFrame" | b"cxnSp" => {
+                    "sp" | "pic" | "graphicFrame" | "cxnSp" => {
                         alt = None;
                         furniture = false;
                     }
-                    b"cNvPr" => alt = alt_text(&element),
-                    b"ph" => furniture = is_furniture(&element),
-                    b"txBody" if furniture => {
+                    "cNvPr" => alt = alt_text(&element),
+                    "ph" => furniture = is_furniture(&element),
+                    "txBody" if furniture => {
                         reader.read_to_end(element.name()).map_err(xml_error)?;
                     }
-                    b"txBody" => {
+                    "txBody" => {
                         if let Some(text) = Self::read_text_body(&mut reader)? {
                             items.push(SlideItem::Text(text));
                         }
                     }
-                    b"tbl" => {
+                    "tbl" => {
                         if let Some(table) = Self::read_table(&mut reader)? {
                             items.push(table);
                         }
                     }
-                    b"blip" => {
-                        if let Some(rel_id) = rel_attr(&element, b"embed") {
+                    "blip" => {
+                        if let Some(rel_id) = rel_attr(&element, "embed") {
                             items.push(SlideItem::Picture {
                                 rel_id,
                                 alt: alt.clone(),
                             });
                         }
                     }
-                    b"chart" => {
-                        if let Some(rel_id) = rel_attr(&element, b"id") {
+                    "chart" => {
+                        if let Some(rel_id) = rel_attr(&element, "id") {
                             items.push(SlideItem::Chart { rel_id });
                         }
                     }
                     _ => {}
                 },
                 Event::Empty(element) => match element.local_name().as_ref() {
-                    b"cNvPr" => alt = alt_text(&element),
-                    b"ph" => furniture = is_furniture(&element),
-                    b"blip" => {
-                        if let Some(rel_id) = rel_attr(&element, b"embed") {
+                    "cNvPr" => alt = alt_text(&element),
+                    "ph" => furniture = is_furniture(&element),
+                    "blip" => {
+                        if let Some(rel_id) = rel_attr(&element, "embed") {
                             items.push(SlideItem::Picture {
                                 rel_id,
                                 alt: alt.clone(),
                             });
                         }
                     }
-                    b"chart" => {
-                        if let Some(rel_id) = rel_attr(&element, b"id") {
+                    "chart" => {
+                        if let Some(rel_id) = rel_attr(&element, "id") {
                             items.push(SlideItem::Chart { rel_id });
                         }
                     }
@@ -309,23 +314,21 @@ impl PptxConverter {
         let mut in_text = false;
         loop {
             match reader.read_event().map_err(xml_error)? {
-                Event::Start(element) if element.local_name().as_ref() == b"t" => in_text = true,
+                Event::Start(element) if element.local_name().as_ref() == "t" => in_text = true,
                 Event::End(element) => match element.local_name().as_ref() {
-                    b"t" => in_text = false,
-                    b"p" => {
+                    "t" => in_text = false,
+                    "p" => {
                         let text = line.trim();
                         if !text.is_empty() {
                             lines.push(text.to_string());
                         }
                         line.clear();
                     }
-                    b"txBody" => break,
+                    "txBody" => break,
                     _ => {}
                 },
-                Event::Empty(element) if element.local_name().as_ref() == b"br" => line.push('\n'),
-                Event::Text(text) if in_text => line.push_str(&text.decode().map_err(|e| {
-                    MarkitdownError::ParseError(format!("Failed to decode text: {}", e))
-                })?),
+                Event::Empty(element) if element.local_name().as_ref() == "br" => line.push('\n'),
+                Event::Text(text) if in_text => line.push_str(&text.xml10_content()),
                 Event::GeneralRef(reference) if in_text => push_entity(&mut line, &reference),
                 Event::Eof => break,
                 _ => {}
@@ -347,14 +350,14 @@ impl PptxConverter {
         loop {
             match reader.read_event().map_err(xml_error)? {
                 Event::Start(element) => match element.local_name().as_ref() {
-                    b"tr" => rows.push(Vec::new()),
-                    b"tc" => cell = Some(String::new()),
-                    b"t" => in_text = true,
+                    "tr" => rows.push(Vec::new()),
+                    "tc" => cell = Some(String::new()),
+                    "t" => in_text = true,
                     _ => {}
                 },
                 Event::Empty(element) => match element.local_name().as_ref() {
-                    b"tr" => rows.push(Vec::new()),
-                    b"tc" => {
+                    "tr" => rows.push(Vec::new()),
+                    "tc" => {
                         if let Some(row) = rows.last_mut() {
                             row.push(String::new());
                         }
@@ -362,8 +365,8 @@ impl PptxConverter {
                     _ => {}
                 },
                 Event::End(element) => match element.local_name().as_ref() {
-                    b"t" => in_text = false,
-                    b"p" => {
+                    "t" => in_text = false,
+                    "p" => {
                         if let Some(cell) = cell.as_mut() {
                             let text = paragraph.trim();
                             if !text.is_empty() {
@@ -375,19 +378,15 @@ impl PptxConverter {
                         }
                         paragraph.clear();
                     }
-                    b"tc" => {
+                    "tc" => {
                         if let (Some(row), Some(text)) = (rows.last_mut(), cell.take()) {
                             row.push(text);
                         }
                     }
-                    b"tbl" => break,
+                    "tbl" => break,
                     _ => {}
                 },
-                Event::Text(text) if in_text => {
-                    paragraph.push_str(&text.decode().map_err(|e| {
-                        MarkitdownError::ParseError(format!("Failed to decode text: {}", e))
-                    })?)
-                }
+                Event::Text(text) if in_text => paragraph.push_str(&text.xml10_content()),
                 Event::GeneralRef(reference) if in_text => push_entity(&mut paragraph, &reference),
                 Event::Eof => break,
                 _ => {}
@@ -412,38 +411,38 @@ impl PptxConverter {
         }
 
         let mut reader = Reader::from_str(xml);
-        let mut path: Vec<Vec<u8>> = Vec::new();
+        let mut path: Vec<String> = Vec::new();
         let mut title = String::new();
         let mut kind: Option<String> = None;
         let mut series: Vec<Series> = Vec::new();
         let mut point = 0usize;
 
-        let mut take_text = |path: &[Vec<u8>],
+        let mut take_text = |path: &[String],
                              text: &str,
                              point: usize,
                              series: &mut Vec<Series>| {
-            let names: Vec<&[u8]> = path.iter().map(Vec::as_slice).collect();
+            let names: Vec<&str> = path.iter().map(String::as_str).collect();
             let last = names.last().copied().unwrap_or_default();
             // Chart title only, not axis titles (those sit under plotArea)
-            if names.len() > 2 && names[1] == b"chart" && names[2] == b"title" {
-                if last == b"t" || last == b"v" {
+            if names.len() > 2 && names[1] == "chart" && names[2] == "title" {
+                if last == "t" || last == "v" {
                     title.push_str(text);
                 }
                 return;
             }
-            let Some(at) = names.iter().position(|name| *name == b"ser") else {
+            let Some(at) = names.iter().position(|name| *name == "ser") else {
                 return;
             };
-            if last != b"v" {
+            if last != "v" {
                 return;
             }
             let Some(current) = series.last_mut() else {
                 return;
             };
             match names.get(at + 1).copied() {
-                Some(b"tx") => current.name.push_str(text),
-                Some(b"cat") | Some(b"xVal") => current.categories.push((point, text.to_string())),
-                Some(b"val") | Some(b"yVal") => current.values.push((point, text.to_string())),
+                Some("tx") => current.name.push_str(text),
+                Some("cat") | Some("xVal") => current.categories.push((point, text.to_string())),
+                Some("val") | Some("yVal") => current.values.push((point, text.to_string())),
                 _ => {}
             }
         };
@@ -451,26 +450,24 @@ impl PptxConverter {
         loop {
             match reader.read_event() {
                 Ok(Event::Start(element)) => {
-                    let name = element.local_name().as_ref().to_vec();
-                    match name.as_slice() {
-                        b"ser" => series.push(Series::default()),
-                        b"pt" => {
+                    let name = element.local_name().as_ref().to_string();
+                    match name.as_str() {
+                        "ser" => series.push(Series::default()),
+                        "pt" => {
                             point = element
                                 .attributes()
                                 .flatten()
-                                .find(|attr| attr.key.as_ref() == b"idx")
-                                .and_then(|attr| {
-                                    String::from_utf8_lossy(&attr.value).parse::<usize>().ok()
-                                })
+                                .find(|attr| attr.key.as_ref() == "idx")
+                                .and_then(|attr| attr.value.parse::<usize>().ok())
                                 .unwrap_or(0)
                         }
                         _ => {}
                     }
                     if kind.is_none()
-                        && path.last().map(Vec::as_slice) == Some(b"plotArea".as_slice())
-                        && name.ends_with(b"Chart")
+                        && path.last().map(String::as_str) == Some("plotArea")
+                        && name.ends_with("Chart")
                     {
-                        let name = String::from_utf8_lossy(&name[..name.len() - 5]).into_owned();
+                        let name = name[..name.len() - 5].to_string();
                         kind = Some(name.trim_end_matches("3D").to_string());
                     }
                     path.push(name);
@@ -479,9 +476,7 @@ impl PptxConverter {
                     path.pop();
                 }
                 Ok(Event::Text(text)) => {
-                    if let Ok(text) = text.decode() {
-                        take_text(&path, &text, point, &mut series);
-                    }
+                    take_text(&path, &text.xml10_content(), point, &mut series);
                 }
                 Ok(Event::GeneralRef(reference)) => {
                     let mut text = String::new();

@@ -100,3 +100,18 @@ async fn test_epub_misc_simple() {
         result.err()
     );
 }
+
+#[tokio::test]
+async fn test_epub_rejects_cloaked_zip_entry_names() {
+    let mut bytes = fs::read(test_file("epub2_cover.epub")).unwrap();
+    let name_len = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
+    assert!(name_len > 0);
+    bytes[30] = bytes[30].wrapping_add(1);
+
+    let md = MarkItDown::new();
+    let error = md
+        .convert_bytes(Bytes::from(bytes), Some(default_options(".epub")))
+        .await
+        .expect_err("conflicting local and central directory names must be rejected");
+    assert!(error.to_string().contains("filename mismatch"), "{error}");
+}

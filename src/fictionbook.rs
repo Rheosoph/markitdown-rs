@@ -72,31 +72,31 @@ impl FictionBookConverter {
         loop {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(ref e)) => match e.name().as_ref() {
-                    b"description" => in_description = true,
-                    b"title-info" => in_title_info = true,
-                    b"body" => in_body = true,
-                    b"section" => {
+                    "description" => in_description = true,
+                    "title-info" => in_title_info = true,
+                    "body" => in_body = true,
+                    "section" => {
                         in_section = true;
                         if !current_page.is_empty() {
                             pages.push(std::mem::take(&mut current_page));
                         }
                     }
-                    b"title" => in_title = true,
-                    b"p" => in_paragraph = true,
-                    b"emphasis" => in_emphasis = true,
-                    b"strong" => in_strong = true,
-                    b"epigraph" => in_epigraph = true,
-                    b"poem" => in_poem = true,
-                    b"stanza" => in_stanza = true,
-                    b"v" => in_v = true,
-                    b"author" if in_title_info => {
+                    "title" => in_title = true,
+                    "p" => in_paragraph = true,
+                    "emphasis" => in_emphasis = true,
+                    "strong" => in_strong = true,
+                    "epigraph" => in_epigraph = true,
+                    "poem" => in_poem = true,
+                    "stanza" => in_stanza = true,
+                    "v" => in_v = true,
+                    "author" if in_title_info => {
                         current_author.clear();
                     }
-                    b"book-title" if in_title_info => {}
+                    "book-title" if in_title_info => {}
                     _ => {}
                 },
                 Ok(Event::End(ref e)) => match e.name().as_ref() {
-                    b"description" => {
+                    "description" => {
                         in_description = false;
                         // Build metadata
                         if !book_title.is_empty() {
@@ -109,15 +109,15 @@ impl FictionBookConverter {
                             metadata.push_str("---\n\n");
                         }
                     }
-                    b"title-info" => in_title_info = false,
-                    b"body" => {
+                    "title-info" => in_title_info = false,
+                    "body" => {
                         in_body = false;
                         if !current_page.is_empty() {
                             pages.push(std::mem::take(&mut current_page));
                         }
                     }
-                    b"section" => in_section = false,
-                    b"title" => {
+                    "section" => in_section = false,
+                    "title" => {
                         if !text_buf.is_empty() {
                             let level = if in_section { "##" } else { "#" };
                             current_page.push_str(&format!("{} {}\n\n", level, text_buf.trim()));
@@ -125,7 +125,7 @@ impl FictionBookConverter {
                         }
                         in_title = false;
                     }
-                    b"p" => {
+                    "p" => {
                         if !text_buf.is_empty() {
                             if in_epigraph {
                                 current_page.push_str(&format!("> {}\n", text_buf.trim()));
@@ -138,36 +138,36 @@ impl FictionBookConverter {
                         }
                         in_paragraph = false;
                     }
-                    b"emphasis" => in_emphasis = false,
-                    b"strong" => in_strong = false,
-                    b"epigraph" => {
+                    "emphasis" => in_emphasis = false,
+                    "strong" => in_strong = false,
+                    "epigraph" => {
                         in_epigraph = false;
                         current_page.push('\n');
                     }
-                    b"poem" => {
+                    "poem" => {
                         in_poem = false;
                         current_page.push('\n');
                     }
-                    b"stanza" => {
+                    "stanza" => {
                         in_stanza = false;
                         current_page.push('\n');
                     }
-                    b"v" => {
+                    "v" => {
                         if !text_buf.is_empty() {
                             current_page.push_str(&format!("*{}*  \n", text_buf.trim()));
                             text_buf.clear();
                         }
                         in_v = false;
                     }
-                    b"author" if in_title_info => {
+                    "author" if in_title_info => {
                         if !current_author.is_empty() {
                             authors.push(std::mem::take(&mut current_author));
                         }
                     }
-                    b"book-title" if in_title_info => {
+                    "book-title" if in_title_info => {
                         book_title = std::mem::take(&mut text_buf);
                     }
-                    b"first-name" | b"middle-name" | b"last-name" if in_title_info => {
+                    "first-name" | "middle-name" | "last-name" if in_title_info => {
                         if !text_buf.is_empty() {
                             if !current_author.is_empty() {
                                 current_author.push(' ');
@@ -179,7 +179,7 @@ impl FictionBookConverter {
                     _ => {}
                 },
                 Ok(Event::Text(e)) => {
-                    let text = e.decode().map(|s| s.to_string()).unwrap_or_default();
+                    let text = e.xml10_content().into_owned();
 
                     if in_description && in_title_info {
                         text_buf.push_str(&text);

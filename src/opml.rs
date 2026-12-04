@@ -7,6 +7,7 @@ use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
+use quick_xml::XmlVersion;
 use std::sync::Arc;
 
 use crate::error::MarkitdownError;
@@ -41,38 +42,36 @@ impl OpmlConverter {
             match reader.read_event_into(&mut buf) {
                 Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
                     match e.name().as_ref() {
-                        b"title" => {
+                        "title" => {
                             // Read title text
                             if let Ok(Event::Text(t)) = reader.read_event_into(&mut buf) {
-                                title = t.decode().map(|s| s.to_string()).unwrap_or_default();
+                                title = t.xml10_content().into_owned();
                             }
                         }
-                        b"outline" => {
+                        "outline" => {
                             // Extract attributes
                             let mut text = String::new();
                             let mut url = String::new();
                             let mut outline_type = String::new();
-
-                            let decoder = reader.decoder();
                             for attr in e.attributes().flatten() {
                                 match attr.key.as_ref() {
-                                    b"text" => {
+                                    "text" => {
                                         text = attr
-                                            .decode_and_unescape_value(decoder)
+                                            .normalized_value(XmlVersion::Implicit1_0)
                                             .map(|s| s.to_string())
                                             .unwrap_or_default();
                                     }
-                                    b"xmlUrl" | b"htmlUrl" | b"url" => {
+                                    "xmlUrl" | "htmlUrl" | "url" => {
                                         if url.is_empty() {
                                             url = attr
-                                                .decode_and_unescape_value(decoder)
+                                                .normalized_value(XmlVersion::Implicit1_0)
                                                 .map(|s| s.to_string())
                                                 .unwrap_or_default();
                                         }
                                     }
-                                    b"type" => {
+                                    "type" => {
                                         outline_type = attr
-                                            .decode_and_unescape_value(decoder)
+                                            .normalized_value(XmlVersion::Implicit1_0)
                                             .map(|s| s.to_string())
                                             .unwrap_or_default();
                                     }
@@ -103,7 +102,7 @@ impl OpmlConverter {
                                 depth += 1;
                             }
                         }
-                        b"body" => {
+                        "body" => {
                             // Add title before body content
                             if !title.is_empty() {
                                 result.push_str(&format!("# {}\n\n", title));
@@ -113,7 +112,7 @@ impl OpmlConverter {
                     }
                 }
                 Ok(Event::End(ref e)) => {
-                    if e.name().as_ref() == b"outline" && depth > 0 {
+                    if e.name().as_ref() == "outline" && depth > 0 {
                         depth -= 1;
                     }
                 }

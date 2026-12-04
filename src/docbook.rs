@@ -7,6 +7,7 @@ use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt};
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
+use quick_xml::XmlVersion;
 use std::sync::Arc;
 
 use crate::error::MarkitdownError;
@@ -49,43 +50,41 @@ impl DocBookConverter {
                 Ok(Event::Start(ref e)) => {
                     match e.name().as_ref() {
                         // Sections and titles
-                        b"chapter" | b"article" | b"book" => {}
-                        b"section" | b"sect1" | b"sect2" | b"sect3" | b"sect4" => {}
-                        b"title" => {
+                        "chapter" | "article" | "book" => {}
+                        "section" | "sect1" | "sect2" | "sect3" | "sect4" => {}
+                        "title" => {
                             text_stack.push(String::new());
                         }
-                        b"para" | b"simpara" => {
+                        "para" | "simpara" => {
                             in_para = true;
                             text_stack.push(String::new());
                         }
 
                         // Inline formatting
-                        b"emphasis" => {
+                        "emphasis" => {
                             in_emphasis = true;
                             // Check for role attribute
-                            let decoder = reader.decoder();
                             for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == b"role" {
+                                if attr.key.as_ref() == "role" {
                                     emphasis_role = attr
-                                        .decode_and_unescape_value(decoder)
+                                        .normalized_value(XmlVersion::Implicit1_0)
                                         .map(|s| s.to_string())
                                         .unwrap_or_default();
                                 }
                             }
                         }
-                        b"literal" | b"code" | b"computeroutput" => {
+                        "literal" | "code" | "computeroutput" => {
                             in_code = true;
                         }
-                        b"link" | b"ulink" | b"xref" => {
+                        "link" | "ulink" | "xref" => {
                             in_link = true;
-                            let decoder = reader.decoder();
                             for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == b"url"
-                                    || attr.key.as_ref() == b"xlink:href"
-                                    || attr.key.as_ref() == b"linkend"
+                                if attr.key.as_ref() == "url"
+                                    || attr.key.as_ref() == "xlink:href"
+                                    || attr.key.as_ref() == "linkend"
                                 {
                                     link_url = attr
-                                        .decode_and_unescape_value(decoder)
+                                        .normalized_value(XmlVersion::Implicit1_0)
                                         .map(|s| s.to_string())
                                         .unwrap_or_default();
                                 }
@@ -93,20 +92,20 @@ impl DocBookConverter {
                         }
 
                         // Lists
-                        b"itemizedlist" | b"orderedlist" | b"variablelist" => {
+                        "itemizedlist" | "orderedlist" | "variablelist" => {
                             list_depth += 1;
                         }
-                        b"listitem" => {
+                        "listitem" => {
                             in_listitem = true;
                         }
 
                         // Code blocks
-                        b"programlisting" | b"screen" | b"literallayout" => {
+                        "programlisting" | "screen" | "literallayout" => {
                             result.push_str("```\n");
                         }
 
                         // Block quotes
-                        b"blockquote" => {
+                        "blockquote" => {
                             result.push_str("> ");
                         }
 
@@ -115,14 +114,14 @@ impl DocBookConverter {
                 }
                 Ok(Event::End(ref e)) => {
                     match e.name().as_ref() {
-                        b"title" => {
+                        "title" => {
                             if let Some(text) = text_stack.pop() {
                                 // Determine heading level based on context
                                 // For simplicity, use ## for all titles
                                 result.push_str(&format!("## {}\n\n", text.trim()));
                             }
                         }
-                        b"para" | b"simpara" => {
+                        "para" | "simpara" => {
                             if let Some(text) = text_stack.pop() {
                                 let prefix = if in_listitem && list_depth > 0 {
                                     let indent = "  ".repeat(list_depth.saturating_sub(1));
@@ -134,31 +133,31 @@ impl DocBookConverter {
                             }
                             in_para = false;
                         }
-                        b"emphasis" => {
+                        "emphasis" => {
                             in_emphasis = false;
                             emphasis_role.clear();
                         }
-                        b"literal" | b"code" | b"computeroutput" => {
+                        "literal" | "code" | "computeroutput" => {
                             in_code = false;
                         }
-                        b"link" | b"ulink" | b"xref" => {
+                        "link" | "ulink" | "xref" => {
                             in_link = false;
                             link_url.clear();
                         }
-                        b"itemizedlist" | b"orderedlist" | b"variablelist" => {
+                        "itemizedlist" | "orderedlist" | "variablelist" => {
                             list_depth = list_depth.saturating_sub(1);
                         }
-                        b"listitem" => {
+                        "listitem" => {
                             in_listitem = false;
                         }
-                        b"programlisting" | b"screen" | b"literallayout" => {
+                        "programlisting" | "screen" | "literallayout" => {
                             result.push_str("```\n\n");
                         }
                         _ => {}
                     }
                 }
                 Ok(Event::Text(e)) => {
-                    let text = e.decode().map(|s| s.to_string()).unwrap_or_default();
+                    let text = e.xml10_content().into_owned();
 
                     // Apply formatting
                     let formatted = if in_code {

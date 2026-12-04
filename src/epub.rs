@@ -8,8 +8,6 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use object_store::{ObjectStore, ObjectStoreExt};
-use rbook::prelude::*;
-use rbook::reader::Reader;
 use rbook::Epub;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -21,8 +19,17 @@ use crate::model::{ContentBlock, ConversionOptions, Document, DocumentConverter,
 pub struct EpubConverter;
 
 impl EpubConverter {
+    /// Reject archives whose local file headers disagree with the central directory,
+    /// which let one entry name show different content to different readers
+    fn ensure_consistent_zip_headers(bytes: &[u8]) -> Result<(), MarkitdownError> {
+        zip::ZipArchive::new(Cursor::new(bytes))
+            .and_then(|mut archive| archive.validate_header_consistency())
+            .map_err(|e| MarkitdownError::ParseError(format!("EPUB parse error: {}", e)))
+    }
+
     /// Convert EPUB content to markdown
     fn convert_epub(bytes: &[u8]) -> Result<Document, MarkitdownError> {
+        Self::ensure_consistent_zip_headers(bytes)?;
         let cursor = Cursor::new(bytes.to_vec());
         let epub = Epub::options()
             .strict(false)

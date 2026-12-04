@@ -59,7 +59,7 @@ impl OdtConverter {
         loop {
             match reader.read_event() {
                 Ok(Event::Start(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    let name = e.name().as_ref().to_string();
                     match name.as_str() {
                         "text:p" => {
                             in_text = true;
@@ -70,10 +70,8 @@ impl OdtConverter {
                             current_text.clear();
                             // Try to get outline level
                             for attr in e.attributes().flatten() {
-                                if attr.key.as_ref() == b"text:outline-level" {
-                                    if let Ok(level) =
-                                        String::from_utf8_lossy(&attr.value).parse::<u8>()
-                                    {
+                                if attr.key.as_ref() == "text:outline-level" {
+                                    if let Ok(level) = attr.value.parse::<u8>() {
                                         heading_level = level.min(6);
                                     }
                                 }
@@ -86,7 +84,7 @@ impl OdtConverter {
                     }
                 }
                 Ok(Event::End(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    let name = e.name().as_ref().to_string();
                     match name.as_str() {
                         "text:p" => {
                             if in_text {
@@ -109,7 +107,7 @@ impl OdtConverter {
                 }
                 Ok(Event::Text(e)) => {
                     // Use into_inner to get the escaped bytes, then decode
-                    let escaped_text = String::from_utf8_lossy(e.as_ref()).to_string();
+                    let escaped_text = e.as_ref().to_string();
                     current_text.push_str(&escaped_text);
                 }
                 Ok(Event::Eof) => break,
@@ -317,7 +315,7 @@ impl OdpConverter {
         loop {
             match reader.read_event() {
                 Ok(Event::Start(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    let name = e.name().as_ref().to_string();
                     match name.as_str() {
                         "draw:page" => {
                             in_page = true;
@@ -330,7 +328,7 @@ impl OdpConverter {
                     }
                 }
                 Ok(Event::End(e)) => {
-                    let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    let name = e.name().as_ref().to_string();
                     match name.as_str() {
                         "draw:page" => {
                             if in_page && !current_slide.is_empty() {
@@ -349,7 +347,7 @@ impl OdpConverter {
                 }
                 Ok(Event::Text(e)) => {
                     if in_page {
-                        let escaped_text = String::from_utf8_lossy(e.as_ref()).to_string();
+                        let escaped_text = e.as_ref().to_string();
                         current_text.push_str(&escaped_text);
                     }
                 }
